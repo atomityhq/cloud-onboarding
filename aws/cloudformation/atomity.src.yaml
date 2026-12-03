@@ -143,6 +143,28 @@ Conditions:
     - !Not [ !Equals [ !Ref AwsManualUploadPrefix, "" ] ]
 
 Resources:
+  BillingEventsKey:
+    Type: AWS::KMS::Key
+    Condition: ConfigureEvents
+    Properties:
+      Description: Encrypts Atomity billing notifications and their dead-letter queue
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnableAccountKeyAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          # S3 publishes to the topic. SNS writes failed deliveries to the queue.
+          - Sid: AllowBillingNotificationServices
+            Effect: Allow
+            Principal:
+              Service: [ s3.amazonaws.com, sns.amazonaws.com ]
+            Action: [ kms:GenerateDataKey, kms:Decrypt ]
+            Resource: "*"
   BillingEventsTopic:
     Type: AWS::SNS::Topic
     Condition: ConfigureEvents
@@ -151,6 +173,7 @@ Resources:
         - "${SafeBucketName}-billing-events"
         - SafeBucketName: !Join [ "_", !Split [ ".", !Ref BucketName ] ]
       SignatureVersion: "2"
+      KmsMasterKeyId: !GetAtt BillingEventsKey.Arn
 
   BillingEventsTopicPolicy:
     Type: AWS::SNS::TopicPolicy
@@ -181,6 +204,7 @@ Resources:
     Condition: ConfigureEvents
     Properties:
       MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !GetAtt BillingEventsKey.Arn
 
   BillingEventsDeadLetterPolicy:
     Type: AWS::SQS::QueuePolicy

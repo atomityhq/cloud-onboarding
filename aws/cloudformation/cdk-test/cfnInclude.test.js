@@ -164,6 +164,20 @@ test('configures signed SNS delivery with a customer dead-letter queue', () => {
   const notification = resources.Bucket.Properties.NotificationConfiguration['Fn::If'];
   assert.equal(topic.Condition, 'ConfigureEvents');
   assert.equal(topic.Properties.SignatureVersion, '2');
+  const key = resources.BillingEventsKey;
+  assert.equal(key.Condition, 'ConfigureEvents');
+  assert.equal(key.Properties.EnableKeyRotation, true);
+
+    for (const resource of [topic, resources.BillingEventsDeadLetterQueue]) {
+      const keyRef = resource.Properties.KmsMasterKeyId['Fn::GetAtt'];
+      assert.equal(Array.isArray(keyRef) ? keyRef.join('.') : keyRef, 'BillingEventsKey.Arn');
+    }
+
+  const services = key.Properties.KeyPolicy.Statement.find(
+      (statement) => statement.Sid === 'AllowBillingNotificationServices',
+    );
+  assert.deepEqual(services.Principal.Service, ['s3.amazonaws.com', 'sns.amazonaws.com']);
+  assert.deepEqual(services.Action, ['kms:GenerateDataKey', 'kms:Decrypt']);
   assert.equal(subscription.Properties.Protocol, 'https');
   const dlqRef = subscription.Properties.RedrivePolicy.deadLetterTargetArn['Fn::GetAtt'];
   assert.equal(Array.isArray(dlqRef) ? dlqRef.join('.') : dlqRef,

@@ -21,6 +21,34 @@ resource "aws_sns_topic" "billing_events" {
   count             = local.aws_events_enabled ? 1 : 0
   name              = "${replace(var.s3_bucket, ".", "_")}-billing-events"
   signature_version = 2
+  kms_master_key_id = aws_kms_key.billing_events[0].arn
+}
+
+resource "aws_kms_key" "billing_events" {
+  count               = local.aws_events_enabled ? 1 : 0
+  description         = "Encrypts Atomity billing notifications and their dead-letter queue"
+  enable_key_rotation = true
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "EnableAccountKeyAdministration"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        # S3 publishes to the topic. SNS writes failed deliveries to the queue.
+        Sid       = "AllowBillingNotificationServices"
+        Effect    = "Allow"
+        Principal = { Service = ["s3.amazonaws.com", "sns.amazonaws.com"] }
+        Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource  = "*"
+      },
+    ]
+  })
 }
 
 resource "aws_sns_topic_policy" "billing_events" {
@@ -54,6 +82,7 @@ resource "aws_sqs_queue" "billing_events_dlq" {
   count                     = local.aws_events_enabled ? 1 : 0
   name_prefix               = "atomity-billing-events-"
   message_retention_seconds = 1209600
+  kms_master_key_id         = aws_kms_key.billing_events[0].arn
 }
 
 resource "aws_sqs_queue_policy" "billing_events_dlq" {
