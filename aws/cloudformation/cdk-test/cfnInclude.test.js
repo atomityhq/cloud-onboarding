@@ -155,3 +155,38 @@ test('values left out stay as stack parameters, so they can be passed at deploy 
   const json = JSON.stringify(t.toJSON());
   assert.ok(!json.includes(values.ExternalId));
 });
+
+test('configures signed SNS delivery with a customer dead-letter queue', () => {
+  const stack = synth('eu-central-1', values, { Deploy: 'BucketOnly' }).toJSON();
+  const resources = stack.Resources;
+  const topic = resources.BillingEventsTopic;
+  const subscription = resources.BillingEventsSubscription;
+  const notification = resources.Bucket.Properties.NotificationConfiguration['Fn::If'];
+  assert.equal(topic.Condition, 'ConfigureEvents');
+  assert.equal(topic.Properties.SignatureVersion, '2');
+  assert.equal(subscription.Properties.Protocol, 'https');
+  const dlqRef = subscription.Properties.RedrivePolicy.deadLetterTargetArn['Fn::GetAtt'];
+  assert.equal(Array.isArray(dlqRef) ? dlqRef.join('.') : dlqRef,
+    'BillingEventsDeadLetterQueue.Arn');
+  assert.equal(notification[0], 'ConfigureEvents');
+  assert.deepEqual(notification[2], { Ref: 'AWS::NoValue' });
+  const rule = notification[1].TopicConfigurations[0];
+  assert.equal(rule.Event, 's3:ObjectCreated:*');
+  assert.ok(rule.Filter.S3Key.Rules.some(({ Name, Value }) =>
+    Name === 'suffix' && Value === '-Manifest.json'));
+  assert.ok(resources.BillingEventsTopicPolicy.Properties.PolicyDocument.Statement
+    .some((statement) => statement.Principal.Service === 's3.amazonaws.com' &&
+      statement.Condition.ArnEquals['aws:SourceArn'] &&
+      statement.Condition.StringEquals['aws:SourceAccount']));
+    const [manualCondition, manualRule, disabled] =
+      notification[1].TopicConfigurations[1]['Fn::If'];
+
+  assert.equal(manualCondition, 'ConfigureManualUploads');
+  assert.equal(manualRule.Event, 's3:ObjectCreated:*');
+  assert.deepEqual(manualRule.Topic, { Ref: 'BillingEventsTopic' });
+  assert.deepEqual(manualRule.Filter.S3Key.Rules, [
+      { Name: 'prefix', Value: { Ref: 'AwsManualUploadPrefix' } },
+      { Name: 'suffix', Value: '.parquet' },
+    ]);
+  assert.deepEqual(disabled, { Ref: 'AWS::NoValue' });
+});
