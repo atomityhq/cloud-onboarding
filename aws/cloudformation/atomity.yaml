@@ -271,6 +271,7 @@ Resources:
                   "Sid": "AtomityResourceInventory",
                   "Effect": "Allow",
                   "Action": [
+                    "ec2:DescribeRegions",
                     "ec2:DescribeInstances",
                     "ec2:DescribeVolumes",
                     "rds:DescribeDBInstances",
@@ -432,6 +433,7 @@ Resources:
                       - Sid: AtomityResourceInventory
                         Effect: Allow
                         Action:
+                          - ec2:DescribeRegions
                           - ec2:DescribeInstances
                           - ec2:DescribeVolumes
                           - rds:DescribeDBInstances
