@@ -17,3 +17,8 @@ output "connection_details" {
     member_stack_set = one(aws_cloudformation_stack_set.member_roles[*].name)
   }
 }
+
+output "export_arn" {
+  description = "AWS Data Export ARN used when registering automatic updates."
+  value       = aws_bcmdataexports_export.focus.export[0].export_arn
+}

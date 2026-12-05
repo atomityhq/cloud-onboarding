@@ -7,6 +7,9 @@ directory:
 quiet: true
 compact: true
 skip-download: true
+skip-path:
+  # The generator input contains @@ markers. Checkov scans the generated atomity.yaml.
+  - 'aws/cloudformation/atomity\.src\.yaml$'
 
 skip-check:
   # The billing bucket only ever holds AWS-generated export files. These

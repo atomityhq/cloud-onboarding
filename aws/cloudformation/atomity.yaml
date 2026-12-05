@@ -13,7 +13,7 @@ Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Provided by Atomity }
-        Parameters: [AtomityRoleArn, ExternalId]
+        Parameters: [AtomityRoleArn, ExternalId, AwsEventsWebhookUrl, AwsManualUploadPrefix]
       - Label: { default: Billing data }
         Parameters: [BucketName, ExportName, S3Prefix, TimeGranularity]
       - Label: { default: Deployment mode (see README) }
@@ -83,6 +83,16 @@ Parameters:
     Default: SELF
     AllowedValues: [SELF, DELEGATED_ADMIN]
     Description: SELF in the management account, DELEGATED_ADMIN in a StackSets delegated admin account.
+  AwsEventsWebhookUrl:
+    Type: String
+    Default: ""
+    Description: Atomity HTTPS AWS event endpoint. Set only on the stack that owns the bucket.
+    AllowedPattern: '^$|^https://[A-Za-z0-9.-]+(:[0-9]+)?/api/v1/webhooks/aws/[0-9a-fA-F-]{36}$'
+  AwsManualUploadPrefix:
+    Type: String
+    Default: ""
+    Description: Manual upload prefix returned by the Atomity AWS binding.
+    AllowedPattern: '^$|^atomity-manual/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/$'
 
 Rules:
   AccessNeedsUsEast1:
@@ -126,8 +136,104 @@ Conditions:
     - !Equals [!Ref EnableOrganizations, "true"]
   IsEverything: !Equals [!Ref Deploy, Everything]
   IsAccessOnly: !Equals [!Ref Deploy, AccessOnly]
+  ConfigureEvents: !And
+    - !Condition CreateBucket
+    - !Not [ !Equals [ !Ref AwsEventsWebhookUrl, "" ] ]
+  HasS3Prefix: !Not [ !Equals [ !Ref S3Prefix, "" ] ]
+  ConfigureManualUploads: !And
+    - !Condition ConfigureEvents
+    - !Not [ !Equals [ !Ref AwsManualUploadPrefix, "" ] ]
 
 Resources:
+  BillingEventsKey:
+    Type: AWS::KMS::Key
+    Condition: ConfigureEvents
+    Properties:
+      Description: Encrypts Atomity billing notifications and their dead-letter queue
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnableAccountKeyAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          # S3 publishes to the topic. SNS writes failed deliveries to the queue.
+          - Sid: AllowBillingNotificationServices
+            Effect: Allow
+            Principal:
+              Service: [ s3.amazonaws.com, sns.amazonaws.com ]
+            Action: [ kms:GenerateDataKey, kms:Decrypt ]
+            Resource: "*"
+  BillingEventsTopic:
+    Type: AWS::SNS::Topic
+    Condition: ConfigureEvents
+    Properties:
+      TopicName: !Sub
+        - "${SafeBucketName}-billing-events"
+        - SafeBucketName: !Join [ "_", !Split [ ".", !Ref BucketName ] ]
+      SignatureVersion: "2"
+      KmsMasterKeyId: !GetAtt BillingEventsKey.Arn
+
+  BillingEventsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Condition: ConfigureEvents
+    Properties:
+      Topics: [ !Ref BillingEventsTopic ]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "sns:*"
+            Resource: !Ref BillingEventsTopic
+          - Effect: Allow
+            Principal: { Service: s3.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref BillingEventsTopic
+            Condition:
+              ArnEquals:
+                # Build the ARN from the input to avoid a bucket dependency cycle.
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:s3:::${BucketName}"
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  BillingEventsDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Condition: ConfigureEvents
+    Properties:
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !GetAtt BillingEventsKey.Arn
+
+  BillingEventsDeadLetterPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: ConfigureEvents
+    Properties:
+      Queues: [ !Ref BillingEventsDeadLetterQueue ]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: sns.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt BillingEventsDeadLetterQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref BillingEventsTopic
+
+  BillingEventsSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: ConfigureEvents
+    DependsOn: [ BillingEventsTopicPolicy, BillingEventsDeadLetterPolicy ]
+    Properties:
+      TopicArn: !Ref BillingEventsTopic
+      Protocol: https
+      Endpoint: !Ref AwsEventsWebhookUrl
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt BillingEventsDeadLetterQueue.Arn
   # --- bucket (BucketOnly or Everything) -----------------------------------
   Bucket:
     Type: AWS::S3::Bucket
@@ -145,6 +251,32 @@ Resources:
       Tags:
         - { Key: ManagedBy, Value: cloudformation }
         - { Key: Purpose, Value: atomity-cost-visibility }
+      NotificationConfiguration: !If
+        - ConfigureEvents
+        - TopicConfigurations:
+            - Event: "s3:ObjectCreated:*"
+              # The second reference orders topic-policy creation before S3 validates the destination.
+              Topic: !Select [ 0, [ !Ref BillingEventsTopic, !Ref BillingEventsTopicPolicy ] ]
+              Filter:
+                S3Key:
+                  Rules:
+                    - Name: prefix
+                      Value: !If
+                        - HasS3Prefix
+                        - !Sub "${S3Prefix}/${ExportName}/metadata/"
+                        - !Sub "${ExportName}/metadata/"
+                    - { Name: suffix, Value: "-Manifest.json" }
+            - !If
+              - ConfigureManualUploads
+              - Event: "s3:ObjectCreated:*"
+                Topic: !Ref BillingEventsTopic
+                Filter:
+                  S3Key:
+                    Rules:
+                      - { Name: prefix, Value: !Ref AwsManualUploadPrefix }
+                      - { Name: suffix, Value: ".parquet" }
+              - !Ref AWS::NoValue
+        - !Ref AWS::NoValue
 
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -469,3 +601,15 @@ Outputs:
   MemberStackSet:
     Condition: CreateMemberRoles
     Value: AtomityMemberRoles
+  BillingExportArn:
+    Condition: IsEverything
+    Value: !GetAtt Export.ExportArn
+  ExistingBucketBillingExportArn:
+    Condition: IsAccessOnly
+    Value: !GetAtt ExportForExistingBucket.ExportArn
+  BillingEventsTopicArn:
+    Condition: ConfigureEvents
+    Value: !Ref BillingEventsTopic
+  BillingEventsDeadLetterQueueUrl:
+    Condition: ConfigureEvents
+    Value: !Ref BillingEventsDeadLetterQueue
