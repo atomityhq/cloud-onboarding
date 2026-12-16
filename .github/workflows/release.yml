@@ -26,7 +26,9 @@ name: release
 #
 # Azure: the Cloud Shell script runs the released Terraform module, so there is
 # nothing to keep in sync. Publishing a Terraform release opens a pull request that adds it
-# to TERRAFORM_TAGS; merging it and tagging <cloud>-shell-v... ships it to Cloud Shell users.
+# to TERRAFORM_TAGS, or, where GitHub Actions may not open pull requests, pushes its branch and
+# links to opening it in the run summary; merging it and tagging <cloud>-shell-v... ships it
+# to Cloud Shell users.
 on:
   push:
     tags:
@@ -495,7 +497,7 @@ jobs:
           fi
           branch="bump-pin/$TAG"
           if git ls-remote --exit-code --heads origin "$branch" > /dev/null 2>&1; then
-            echo "The branch $branch already exists, so a pull request was already opened."
+            echo "The branch $branch already exists: its pull request was opened, or the run that pushed it links to opening it."
             exit 0
           fi
           git config user.name "github-actions[bot]"
@@ -515,4 +517,15 @@ jobs:
           The Cloud Shell script runs the newest pinned release by default, and every older pin stays selectable with \`--module-tag\`. To ship this release to Cloud Shell users, merge this and tag \`${cloud}-shell-vX.Y.Z\`. The release job verifies each pinned release's checksum and attestation before building.
 
           Remove a pin you no longer want to ship by deleting its line. Close this pull request if \`$TAG\` was only a test release."
-          gh pr create --base main --head "$branch" --title "Pin $TAG in the Cloud Shell script" --body "$body"
+          title="Pin $TAG in the Cloud Shell script"
+          # Without PIN_BUMP_TOKEN, github.token may not open pull requests in this repo (the
+          # "Allow GitHub Actions to create and approve pull requests" setting is off). The branch
+          # is pushed either way, so a person opens the pull request from a prefilled link, which
+          # also makes CI run on it.
+          if ! gh pr create --base main --head "$branch" --title "$title" --body "$body" 2> pr.err; then
+            cat pr.err >&2
+            grep -q "not permitted to create or approve pull requests" pr.err || exit 1
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1&title=$(jq -rn --arg v "$title" '$v|@uri')&body=$(jq -rn --arg v "$body" '$v|@uri')"
+            echo "::warning title=Open the pin pull request::GitHub Actions may not open pull requests here, so open it yourself: $url"
+            printf '## Open the pin pull request\n\n`%s` was pushed, but GitHub Actions may not open pull requests in this repo. [Open the pull request](%s): its title and description are filled in.\n' "$branch" "$url" >> "$GITHUB_STEP_SUMMARY"
+          fi
