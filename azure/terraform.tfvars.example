@@ -19,6 +19,7 @@
 # subscription_id    = "<subscription that holds the storage account>"
 # storage_account_id = "<full resource ID, if it is in another subscription>"
 # billing_profile_id = "<MCA only: billing profile to export instead of the billing account>"
+# commitment_read_roles = false   # skip Reservations Reader and Savings plan Reader (on by default)
 # billing_read_role  = true   # read-only billing role, for Shared-scope commitment recommendations
 
 # Optional: use values returned by Atomity binding registration.

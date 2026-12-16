@@ -11,7 +11,7 @@ Step 4, **Validate connection**, happens in Atomity.
 | Service Principal for Atomity's app | Atomity authenticates as this identity in your tenant. Creating it is the equivalent of the admin consent link, and grants no permissions on its own. |
 | `Reader` role assignment | On the root management group (every current and future subscription) or on each subscription you list. Used for cost recommendations, resource inventory and metrics. |
 | `Storage Blob Data Reader` role assignment | On the storage account that receives your billing export. |
-| `Reservations Reader` and `Savings plan Reader` role assignments | Tenant-wide, on `/providers/Microsoft.Capacity` and `/providers/Microsoft.BillingBenefits`, the only scopes Azure offers for them. Used to read your reservations and savings plans. |
+| `Reservations Reader` and `Savings plan Reader` role assignments (on by default, `commitment_read_roles`) | Tenant-wide, on `/providers/Microsoft.Capacity` and `/providers/Microsoft.BillingBenefits`, the only scopes Azure offers for them. Used to read your reservations and savings plans. Without them, Atomity shows no end date, expiry or applied scope for your commitments, and sends no expiry alerts. |
 | Billing read role (optional, `billing_read_role`) | On the export's billing scope: Enterprise Administrator (read only) for EA, `Billing account reader` or `Billing profile reader` for MCA. Used for reservation and savings plan recommendations across subscriptions (Shared scope). |
 | Cost Management export (FOCUS, Parquet, Snappy) | Daily export on your billing account, or on one MCA billing profile, delivered to your storage account. Azure does not support FOCUS exports at management group scope, so the export uses billing scope. Unused commitment figures need billing account or billing profile scope. |
 | `Microsoft.CostManagementExports` registration | On the subscription that holds the storage account. Azure requires it for exports. |
@@ -56,7 +56,7 @@ remove the first deployment before starting the second.
   | Entra ID | Create a Service Principal (Cloud Application Administrator or higher) |
   | Root management group, or each subscription you list | Assign `Reader` (Owner or User Access Administrator). A Global Administrator who is not yet Owner of the root management group must first elevate access. |
   | The storage account | Assign `Storage Blob Data Reader` (Owner or User Access Administrator) |
-  | Root scope (`/`) | Assign `Reservations Reader` and `Savings plan Reader` tenant-wide (User Access Administrator, which a Global Administrator gets by elevating access) |
+  | Root scope (`/`), unless `commitment_read_roles = false` | Assign `Reservations Reader` and `Savings plan Reader` tenant-wide (User Access Administrator, which a Global Administrator gets by elevating access) |
   | The storage account's subscription | Register a resource provider (Contributor) |
   | The billing account, or the MCA billing profile | Create exports (EA: Enterprise Administrator. MCA: billing account or billing profile Owner or Contributor) |
   | The same billing scope, with `billing_read_role` | Assign billing roles (EA: Enterprise Administrator. MCA: billing account or billing profile Owner) |
@@ -100,6 +100,9 @@ billing_profile_id = "<billing profile ID>"
 billing_read_role  = true
 ```
 
+Without a Global Administrator who can elevate access, add `commitment_read_roles = false`, at the
+cost described in [What it creates](#what-it-creates). Assignments someone granted by hand stay in place.
+
 ### Inputs
 
 | Name | Default | Description |
@@ -109,6 +112,7 @@ billing_read_role  = true
 | `container_name` | none (required) | Container for the export. Created on the first run if missing. |
 | `billing_account_id` | none (required) | Billing account the export is created on. |
 | `billing_profile_id` | none | MCA only. Billing profile to export instead of the whole billing account. |
+| `commitment_read_roles` | `true` | Grant `Reservations Reader` and `Savings plan Reader` tenant-wide. Needs User Access Administrator at root scope. Turning it off removes the assignments this module made. |
 | `billing_read_role` | `false` | Grant the read-only billing role on the export's scope: Enterprise Administrator (read only) for EA, `Billing account reader` or `Billing profile reader` for MCA. |
 | `scope_mode` | `management_group` | `management_group` or `subscription`. |
 | `management_group_id` | none | Root management group ID. Required when `scope_mode` is `management_group`. |
@@ -177,6 +181,7 @@ To scan only some subscriptions, replace the last two lines with:
 | `--billing-account` | `billing_account_id` | Billing account the export is created on. Required. |
 | `--billing-profile` | `billing_profile_id` | MCA only. Billing profile to export instead of the whole billing account. |
 | `--billing-read-role` | `billing_read_role` | Grant the read-only billing role on the export's scope. |
+| `--no-commitment-read-roles` | `commitment_read_roles` | Do not grant `Reservations Reader` and `Savings plan Reader`. They are granted by default. |
 | `--scope` | `scope_mode` | `management-group` (default) or `subscription`. |
 | `--management-group-id` | `management_group_id` | Root management group ID. Required for `management-group`. |
 | `--subscription-ids` | `subscription_ids` | Comma-separated. Empty means Atomity auto-discovers. |
@@ -271,9 +276,10 @@ To see what would be created, use `az deployment sub what-if` with the same argu
 
 ### Grant the commitment read roles
 
-`Reservations Reader` and `Savings plan Reader` can only be assigned tenant-wide, on their resource
-provider's scope. This needs User Access Administrator at root scope (`/`), which a Global
-Administrator gets by elevating access, as described in [Troubleshooting](#troubleshooting).
+Recommended. `Reservations Reader` and `Savings plan Reader` can only be assigned tenant-wide, on
+their resource provider's scope. This needs User Access Administrator at root scope (`/`), which a
+Global Administrator gets by elevating access, as described in [Troubleshooting](#troubleshooting).
+Skipping them costs what [What it creates](#what-it-creates) describes.
 
 ```bash
 SP_ID=$(az ad sp show --id c4b84012-e86e-4ea0-9c42-5e015c1c30f4 --query id -o tsv)
@@ -448,7 +454,7 @@ ever differ.
 ## Add the commitment and billing roles to an existing connection
 
 Connections made before the commitment read roles and the billing read role existed keep
-working without them, but Atomity cannot read your reservations and savings plans. To add them:
+working without them, at the cost described in [What it creates](#what-it-creates). To add them:
 
 - **Terraform.** Run `terraform init -upgrade -from-module=<new release URL>` as in
   [Deploy](#deploy), add `billing_read_role = true` to `terraform.tfvars` if you want the billing

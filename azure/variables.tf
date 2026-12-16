@@ -94,6 +94,12 @@ variable "billing_profile_id" {
   }
 }
 
+variable "commitment_read_roles" {
+  type        = bool
+  default     = true
+  description = "Grant Reservations Reader and Savings plan Reader tenant-wide, so Atomity can read your reservations and savings plans. Needs User Access Administrator at root scope, which a Global Administrator gets by elevating access. Turned off, commitments show no end date, expiry or applied scope, and there are no expiry alerts. Turning it off after it was on removes the assignments this module made."
+}
+
 variable "billing_read_role" {
   type        = bool
   default     = false

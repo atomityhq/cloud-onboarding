@@ -35,6 +35,7 @@ Atomity (multi-tenant Entra application)
 │    │                           (or each subscription you list) │
 │    │                                                           │
 │    ├── Reservations Reader ──▶ /providers/Microsoft.Capacity   │
+│    │   (on by default)                                         │
 │    ├── Savings plan Reader ──▶ /providers/                     │
 │    │                           Microsoft.BillingBenefits       │
 │    ├── billing read role ────▶ billing account or profile      │
@@ -67,7 +68,7 @@ Four things are scoped independently.
 | Management group (recommended) | Resource details, metrics and recommendations for every subscription under the root management group, including subscriptions added later | One `Reader` assignment on the root management group |
 | Per subscription | The same, for the subscriptions the customer lists | One `Reader` assignment per listed subscription. With an empty list nothing is assigned, and Atomity discovers the subscriptions it already has `Reader` on |
 | Billing account or MCA billing profile | Billing data for every subscription under it, from one connection. Commitment Unused figures exist only at these scopes | One FOCUS export on the billing account, or on one billing profile |
-| Tenant | Every reservation and savings plan in the tenant | One `Reservations Reader` and one `Savings plan Reader` assignment, on the only scopes Azure offers for them |
+| Tenant (on by default) | Every reservation and savings plan in the tenant | One `Reservations Reader` and one `Savings plan Reader` assignment, on the only scopes Azure offers for them |
 | Storage account | The export files | One `Storage Blob Data Reader` assignment on the storage account that receives them |
 
 The export follows the billing account, not the `Reader` scope. In per-subscription mode the
@@ -347,7 +348,7 @@ files.
 | Billing data as a FOCUS Parquet export in the customer's own storage | An open standard, the data stays in the customer's tenant, and no extra analytics services are needed | CSV exports, the legacy usage details exports |
 | FOCUS 1.2 (`1.2-preview`) by default | The same schema as the AWS export, so one reader handles both clouds. Azure's FOCUS 1.2 is still a preview | FOCUS 1.0 or 1.0r2, which are generally available but a different schema |
 | The export is created at billing account scope, or at billing profile scope for MCA | Azure does not support FOCUS exports at management group scope, and a billing account or billing profile export covers every subscription under it and is the only one with commitment Unused rows | One export per subscription |
-| `Reservations Reader` and `Savings plan Reader` are always granted, tenant-wide | Commitment inventory is part of every connection, and Azure offers these roles only at their resource provider's scope | Per reservation or per savings plan, which misses every commitment bought later |
+| `Reservations Reader` and `Savings plan Reader` are one option, on by default, granted tenant-wide | Azure offers these roles only at their resource provider's scope, which needs a Global Administrator to elevate access. Customers without one can still connect: turned off, commitments have no end date, expiry or applied scope, and there are no expiry alerts. Turned off, the module leaves hand-made assignments alone. Turned off after being on, it removes the ones it made | Always required, which blocks onboarding without elevated access. Per reservation or per savings plan, which misses every commitment bought later |
 | The billing read role is optional, on the export's billing scope, and asked for at onboarding | Shared-scope commitment recommendations need it, and onboarding permissions are hard to change once a customer is live. It is held by finance, so some customers will decline | Asking only once those recommendations ship |
 | MCA billing role definitions are looked up by name; EA uses the documented `EnrollmentReader` ID | Microsoft documents the EA ID but not the MCA ones | Hard-coding undocumented MCA IDs |
 | The export always writes into a folder, `atomity-exports` unless the customer chooses one | Azure rejects an export with no root folder, and the AWS export has the same default prefix | Writing at the container root, which the Cost Management API does not accept |
@@ -376,8 +377,9 @@ files.
   Pay-as-you-go (WebDirect) agreements are not supported.
 - Assigning `Reader` on the root management group needs Owner or User Access Administrator
   there. A Global Administrator who is not yet Owner must first elevate access.
-- Assigning `Reservations Reader` and `Savings plan Reader` needs User Access Administrator at
-  root scope (`/`), in either scope mode. A Global Administrator gets it by elevating access.
+- Assigning `Reservations Reader` and `Savings plan Reader`, on by default, needs User Access
+  Administrator at root scope (`/`), in either scope mode. A Global Administrator gets it by
+  elevating access.
 - Granting the billing read role needs Enterprise Administrator (EA) or billing account or
   billing profile Owner (MCA). Billing role assignments do not appear in the portal.
 - A storage account behind a firewall must allow trusted Azure services for exports to reach it.

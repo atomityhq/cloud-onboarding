@@ -33,6 +33,7 @@ CONTAINER=""
 BILLING_ACCOUNT=""
 BILLING_PROFILE=""
 BILLING_READ_ROLE=0
+COMMITMENT_READ_ROLES=1
 SCOPE="management-group"
 MANAGEMENT_GROUP_ID=""
 SUBSCRIPTION_IDS=""
@@ -84,6 +85,9 @@ Options (apply and plan)
                              whole billing account
   --billing-read-role        Also grant the read-only billing role on the
                              export's billing scope
+  --no-commitment-read-roles Do not grant Reservations Reader and Savings plan
+                             Reader (granted by default; they need a Global
+                             Administrator with elevated access)
   --scope SCOPE              management-group (default) or subscription
   --management-group-id ID   Root management group ID (scope management-group)
   --subscription-ids A,B     Subscriptions to grant Reader on (scope subscription).
@@ -212,6 +216,7 @@ parse_args() {
       --billing-account)      need_value "$@"; BILLING_ACCOUNT=$2; shift 2 ;;
       --billing-profile)      need_value "$@"; BILLING_PROFILE=$2; shift 2 ;;
       --billing-read-role)    BILLING_READ_ROLE=1; shift ;;
+      --no-commitment-read-roles) COMMITMENT_READ_ROLES=0; shift ;;
       --scope)                need_value "$@"; SCOPE=$2; shift 2 ;;
       --management-group-id)  need_value "$@"; MANAGEMENT_GROUP_ID=$2; shift 2 ;;
       --subscription-ids)     optional_value "$@"; SUBSCRIPTION_IDS=$OPTVAL; shift "$SHIFT" ;;
@@ -325,6 +330,7 @@ write_tfvars() {
     if [[ -n "$STORAGE_ACCOUNT_ID" ]];   then echo "storage_account_id   = \"$STORAGE_ACCOUNT_ID\""; fi
     if [[ -n "$BILLING_PROFILE" ]];      then echo "billing_profile_id   = \"$BILLING_PROFILE\""; fi
     if [[ "$BILLING_READ_ROLE" -eq 1 ]];  then echo "billing_read_role    = true"; fi
+    if [[ "$COMMITMENT_READ_ROLES" -eq 0 ]]; then echo "commitment_read_roles = false"; fi
   } > "$f"
   chmod 600 "$f"
 }

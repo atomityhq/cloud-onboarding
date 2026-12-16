@@ -108,13 +108,13 @@ resource "azurerm_role_assignment" "reader" {
 }
 
 # Reservations and savings plans are tenant-level resources with their own read roles, which
-# can only be assigned at their resource provider's scope. Atomity reads its commitment
-# inventory with them.
+# can only be assigned at their resource provider's scope. With commitment_read_roles, Atomity
+# reads its commitment inventory with them.
 resource "azurerm_role_assignment" "commitment_reader" {
-  for_each = {
+  for_each = var.commitment_read_roles ? {
     reservations  = { scope = "/providers/Microsoft.Capacity", role = "582fc458-8989-419f-a480-75249bc5db7e" }        # Reservations Reader
     savings_plans = { scope = "/providers/Microsoft.BillingBenefits", role = "d534ad90-4ac5-4815-a178-b2e47397baab" } # Savings plan Reader
-  }
+  } : {}
 
   scope              = each.value.scope
   role_definition_id = "/providers/Microsoft.Authorization/roleDefinitions/${each.value.role}"
