@@ -81,9 +81,9 @@ def tf_local(parsed: dict, name: str):
 
 
 def readme_command(readme: str) -> str:
-    blocks = [b for b in re.findall(r"```bash\n(.*?)```", readme, re.S) if "az rest --method put" in b]
+    blocks = [b for b in re.findall(r"```bash\n(.*?)```", readme, re.S) if "az rest --method put" in b and "EXPORT_URL=" in b]
     if len(blocks) != 1:
-        raise AssertionError(f"expected exactly one README bash block with 'az rest --method put', found {len(blocks)}")
+        raise AssertionError(f"expected exactly one README bash block that puts EXPORT_URL, found {len(blocks)}")
     return blocks[0]
 
 
@@ -162,15 +162,22 @@ def check(readme: str, main_tf: str, variables_tf: str) -> list:
     if not tf_api or not urls or set(urls) != {tf_api.group(1)}:
         problems.append(f"API version: Terraform {tf_api and tf_api.group(1)!r}, README {sorted(set(urls))}")
 
-    # the export name and the billing account scope
+    # the export name and the billing scope: the billing account, or an MCA billing profile under it
     export_name = tf_variable_default(variables_tf, "export_name")
     if f"/exports/{export_name}" not in command:
         problems.append(f"export name: Terraform default is {export_name!r}, the README URL does not use it")
+    account_scope = tf_local(parsed, "billing_account_scope")
+    if account_scope != "/providers/Microsoft.Billing/billingAccounts/${var.billing_account_id}":
+        problems.append(f"billing account scope: Terraform builds {account_scope!r}")
     scope = tf_local(parsed, "billing_scope")
-    if scope != "/providers/Microsoft.Billing/billingAccounts/${var.billing_account_id}":
+    if "${local.billing_account_scope}/billingProfiles/${var.billing_profile_id}" not in scope:
         problems.append(f"billing scope: Terraform builds {scope!r}")
-    if "providers/Microsoft.Billing/billingAccounts/$BILLING_ACCOUNT/providers/Microsoft.CostManagement/exports/" not in command:
-        problems.append("the README URL is not on the billing account scope the Terraform module uses")
+    if not re.search(r'^BILLING_SCOPE="/providers/Microsoft\.Billing/billingAccounts/<[^>]+>"$', command, re.M):
+        problems.append("the README BILLING_SCOPE is not the billing account scope the Terraform module uses")
+    if "append /billingProfiles/<billing profile ID>" not in command:
+        problems.append("the README does not show the billing profile scope the Terraform module supports")
+    if "$BILLING_SCOPE/providers/Microsoft.CostManagement/exports/" not in command:
+        problems.append("the README URL is not on the billing scope")
 
     # the resource provider that is registered
     register = tf_resource(parsed, "azapi_resource_action", "register_exports_rp")
@@ -273,7 +280,19 @@ class ParityTest(unittest.TestCase):
 
     def test_a_different_billing_scope_in_terraform_is_caught(self):
         p = self.problems(main_tf=self.mutate(self.main_tf, "billingAccounts/${var.billing_account_id}", "billingAccounts/${var.other}"))
+        self.assertTrue(any("billing account scope" in x for x in p), p)
+
+    def test_a_different_billing_profile_scope_in_terraform_is_caught(self):
+        p = self.problems(main_tf=self.mutate(self.main_tf, "/billingProfiles/${var.billing_profile_id}", "/invoiceSections/${var.billing_profile_id}"))
         self.assertTrue(any("billing scope" in x for x in p), p)
+
+    def test_a_readme_export_off_the_billing_scope_is_caught(self):
+        p = self.problems(readme=self.mutate(self.readme, "management.azure.com$BILLING_SCOPE/providers", "management.azure.com/providers"))
+        self.assertTrue(any("not on the billing scope" in x for x in p), p)
+
+    def test_a_readme_without_the_billing_profile_option_is_caught(self):
+        p = self.problems(readme=self.mutate(self.readme, "append /billingProfiles/<billing profile ID>", "ask Atomity"))
+        self.assertTrue(any("billing profile scope" in x for x in p), p)
 
     def test_a_different_terraform_provider_is_caught(self):
         p = self.problems(main_tf=self.mutate(self.main_tf, 'resource_id = "/subscriptions/${local.storage_subscription_id}/providers/Microsoft.CostManagementExports"', 'resource_id = "/subscriptions/${local.storage_subscription_id}/providers/Microsoft.Other"'))

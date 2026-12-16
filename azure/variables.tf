@@ -83,6 +83,29 @@ variable "billing_account_id" {
   }
 }
 
+variable "billing_profile_id" {
+  type        = string
+  default     = null
+  description = "MCA only. Billing profile to create the export on, instead of the whole billing account, like AB12-CD34-EF5-GHI. Leave unset to export the billing account."
+
+  validation {
+    condition     = var.billing_profile_id == null ? true : can(regex("^[A-Za-z0-9-]+$", var.billing_profile_id))
+    error_message = "billing_profile_id must be the billing profile ID only, like AB12-CD34-EF5-GHI."
+  }
+}
+
+variable "commitment_read_roles" {
+  type        = bool
+  default     = true
+  description = "Grant Reservations Reader and Savings plan Reader tenant-wide, so Atomity can read your reservations and savings plans. Needs User Access Administrator at root scope, which a Global Administrator gets by elevating access. Turned off, commitments show no end date, expiry or applied scope, and there are no expiry alerts. Turning it off after it was on removes the assignments this module made."
+}
+
+variable "billing_read_role" {
+  type        = bool
+  default     = false
+  description = "Also grant Atomity read-only billing access on the export's scope: Enterprise Administrator (read only) on an EA billing account, Billing account reader or Billing profile reader on MCA. Atomity uses it for Shared-scope reservation and savings plan recommendations."
+}
+
 variable "subscription_id" {
   type        = string
   default     = null

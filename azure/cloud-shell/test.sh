@@ -252,6 +252,23 @@ check "subscription scope: blank list means auto-discover" 'grep -q "subscriptio
 reset; bash "$S" plan "${BASE[@]}" --scope subscription --subscription-ids --root-folder "" >/dev/null 2>&1
 check "omitted --subscription-ids value does not eat the next flag" 'grep -q "subscription_ids     = \[\]" "$ROOT/work/terraform.tfvars"'
 
+reset; bash "$S" plan "${BASE[@]}" --management-group-id "$T" >/dev/null 2>&1
+check "billing options omitted: no billing tfvars" '! grep -q billing_profile_id "$ROOT/work/terraform.tfvars" && ! grep -q billing_read_role "$ROOT/work/terraform.tfvars"'
+reset; bash "$S" plan "${BASE[@]}" --management-group-id "$T" --billing-profile AB12-CD34-EF5-GHI --billing-read-role >/dev/null 2>&1
+check "billing profile and billing read role written" \
+  'grep -q "billing_profile_id   = \"AB12-CD34-EF5-GHI\"" "$ROOT/work/terraform.tfvars" && grep -q "billing_read_role    = true" "$ROOT/work/terraform.tfvars"'
+reset; bash "$S" plan "${BASE[@]}" --management-group-id "$T" --no-commitment-read-roles >/dev/null 2>&1
+check "--no-commitment-read-roles turns the commitment roles off" 'grep -q "commitment_read_roles = false" "$ROOT/work/terraform.tfvars"'
+reset; bash "$S" plan "${BASE[@]}" --management-group-id "$T" >/dev/null 2>&1
+check "commitment roles on by default: nothing written" '! grep -q commitment_read_roles "$ROOT/work/terraform.tfvars"'
+reset; run bash "$S" plan "${BASE[@]}" --management-group-id "$T" --billing-profile 'a/b'
+check "billing profile with a slash rejected" 'has "characters that are not allowed"'
+mkdir -p "$ROOT/oldmod" && cp "$MODULE_DIR"/*.tf "$ROOT/oldmod/" && sed -i '/^variable "billing_read_role"/,/^}/d' "$ROOT/oldmod/variables.tf"
+reset; run bash "$SRC" plan "${BASE[@]}" --management-group-id "$T" --module-dir "$ROOT/oldmod" --billing-read-role
+check "a release without the billing options refuses them instead of ignoring them" 'has "does not support --billing-profile or --billing-read-role" && ! logged "terraform plan"'
+reset; run bash "$SRC" plan "${BASE[@]}" --management-group-id "$T" --module-dir "$ROOT/oldmod"
+check "a release without the billing options still runs without them" 'has "Plan: 5 to add"'
+
 # ---------------------------------------------------------------- integrity
 echo "## download and integrity"
 reset; cp "$ZIP" "$ZIP.orig"; printf 'tampered' >> "$ZIP"
