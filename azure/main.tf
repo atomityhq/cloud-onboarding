@@ -1,7 +1,12 @@
 locals {
   # --- Scopes ---------------------------------------------------------------
   management_group_scope = var.management_group_id == null ? null : "/providers/Microsoft.Management/managementGroups/${var.management_group_id}"
-  billing_scope          = "/providers/Microsoft.Billing/billingAccounts/${var.billing_account_id}"
+  billing_account_scope  = "/providers/Microsoft.Billing/billingAccounts/${var.billing_account_id}"
+  billing_scope          = var.billing_profile_id == null ? local.billing_account_scope : "${local.billing_account_scope}/billingProfiles/${var.billing_profile_id}"
+
+  # EA billing accounts are enrollment numbers (digits only). MCA ones look like
+  # <guid>:<guid>_2019-05-31.
+  enterprise_agreement = can(regex("^[0-9]+$", var.billing_account_id))
 
   # Where Reader is granted. One entry per scope.
   #   management_group: a single assignment on the root management group.
@@ -63,6 +68,10 @@ resource "terraform_data" "validate_inputs" {
       condition     = var.scope_mode != "management_group" || var.management_group_id != null
       error_message = "management_group_id is required when scope_mode = \"management_group\"."
     }
+    precondition {
+      condition     = var.billing_profile_id == null || !local.enterprise_agreement
+      error_message = "billing_profile_id is for Microsoft Customer Agreement billing accounts only. An Enterprise Agreement exports at billing account scope."
+    }
   }
 }
 
@@ -94,6 +103,28 @@ resource "azurerm_role_assignment" "reader" {
   lifecycle {
     # Only used when the assignment is created. Azure never returns it, so an imported
     # assignment would show a change that this resource cannot apply ("doesn't support update").
+    ignore_changes = [skip_service_principal_aad_check]
+  }
+}
+
+# Reservations and savings plans are tenant-level resources with their own read roles, which
+# can only be assigned at their resource provider's scope. Atomity reads its commitment
+# inventory with them.
+resource "azurerm_role_assignment" "commitment_reader" {
+  for_each = {
+    reservations  = { scope = "/providers/Microsoft.Capacity", role = "582fc458-8989-419f-a480-75249bc5db7e" }        # Reservations Reader
+    savings_plans = { scope = "/providers/Microsoft.BillingBenefits", role = "d534ad90-4ac5-4815-a178-b2e47397baab" } # Savings plan Reader
+  }
+
+  scope              = each.value.scope
+  role_definition_id = "/providers/Microsoft.Authorization/roleDefinitions/${each.value.role}"
+  principal_id       = azuread_service_principal.atomity.object_id
+  principal_type     = "ServicePrincipal"
+
+  skip_service_principal_aad_check = true
+
+  lifecycle {
+    # See the note on the Reader assignment above.
     ignore_changes = [skip_service_principal_aad_check]
   }
 }
@@ -216,4 +247,89 @@ resource "azapi_resource_action" "run_export_now" {
   resource_id = azapi_resource.focus_export.id
   action      = "run"
   method      = "POST"
+}
+
+# ---------------------------------------------------------------------------
+# Step 4 (optional): billing read role
+#
+# Read-only access to billing, on the export's scope. Atomity uses it for
+# Shared-scope reservation and savings plan recommendations. Billing roles are
+# not Azure RBAC: EA assigns them with a PUT on the billing account, MCA with a
+# POST to createBillingRoleAssignment, and both remove them with a DELETE on the
+# assignment. Hence an action that grants and one that revokes on destroy.
+# ---------------------------------------------------------------------------
+
+locals {
+  mca_reader_role_name = var.billing_profile_id == null ? "Billing account reader" : "Billing profile reader"
+  billing_scope_type   = var.billing_profile_id == null ? "Microsoft.Billing/billingAccounts" : "Microsoft.Billing/billingAccounts/billingProfiles"
+
+  billing_reader_principal = {
+    principalId       = azuread_service_principal.atomity.object_id
+    principalTenantId = var.tenant_id
+  }
+
+  billing_reader_grant = {
+    ea = {
+      type        = "Microsoft.Billing/billingAccounts/billingRoleAssignments@2024-04-01"
+      resource_id = "${local.billing_account_scope}/billingRoleAssignments/${uuidv5("url", "${local.billing_account_scope}/${azuread_service_principal.atomity.object_id}")}"
+      action      = ""
+      method      = "PUT"
+      body = {
+        properties = merge(local.billing_reader_principal, {
+          # EnrollmentReader, the API name of Enterprise Administrator (read only).
+          # https://learn.microsoft.com/azure/cost-management-billing/manage/assign-roles-azure-service-principals
+          roleDefinitionId = "${local.billing_account_scope}/billingRoleDefinitions/24f8edb6-1668-4659-b5e2-40bb5f3a7d7e"
+        })
+      }
+    }
+    mca = {
+      type        = "${local.billing_scope_type}@2024-04-01"
+      resource_id = local.billing_scope
+      action      = "createBillingRoleAssignment"
+      method      = "POST"
+      body = merge(local.billing_reader_principal, {
+        roleDefinitionId = one(flatten(data.azapi_resource_list.mca_billing_roles[*].output.value[*].id))
+      })
+    }
+  }[local.enterprise_agreement ? "ea" : "mca"]
+}
+
+# MCA role definition IDs are not documented, so they are looked up by name.
+data "azapi_resource_list" "mca_billing_roles" {
+  count = var.billing_read_role && !local.enterprise_agreement ? 1 : 0
+
+  type      = "${local.billing_scope_type}/billingRoleDefinitions@2024-04-01"
+  parent_id = local.billing_scope
+
+  response_export_values = {
+    value = "value[?properties.roleName == '${local.mca_reader_role_name}'].{id: id}"
+  }
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.output.value) == 1
+      error_message = "Billing scope ${local.billing_scope} has no '${local.mca_reader_role_name}' role. Check billing_account_id and billing_profile_id."
+    }
+  }
+}
+
+resource "azapi_resource_action" "grant_billing_reader" {
+  count = var.billing_read_role ? 1 : 0
+
+  type        = local.billing_reader_grant.type
+  resource_id = local.billing_reader_grant.resource_id
+  action      = local.billing_reader_grant.action
+  method      = local.billing_reader_grant.method
+  body        = local.billing_reader_grant.body
+
+  response_export_values = ["id"]
+}
+
+resource "azapi_resource_action" "revoke_billing_reader" {
+  count = var.billing_read_role ? 1 : 0
+
+  type        = "${local.billing_scope_type}/billingRoleAssignments@2024-04-01"
+  resource_id = azapi_resource_action.grant_billing_reader[0].output.id
+  method      = "DELETE"
+  when        = "destroy"
 }

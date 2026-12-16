@@ -18,6 +18,7 @@ output "connection_details" {
     inventory_scope             = local.inventory_scope_label
     export_name                 = var.export_name
     export_scope                = local.billing_scope
+    billing_read_role           = var.billing_read_role
     export_id                   = azapi_resource.focus_export.id
     access_level                = "read_only_rbac"
   }

@@ -11,10 +11,12 @@ Step 4, **Validate connection**, happens in Atomity.
 | Service Principal for Atomity's app | Atomity authenticates as this identity in your tenant. Creating it is the equivalent of the admin consent link, and grants no permissions on its own. |
 | `Reader` role assignment | On the root management group (every current and future subscription) or on each subscription you list. Used for cost recommendations, resource inventory and metrics. |
 | `Storage Blob Data Reader` role assignment | On the storage account that receives your billing export. |
-| Cost Management export (FOCUS, Parquet, Snappy) | Daily export on your billing account, delivered to your storage account. Azure does not support FOCUS exports at management group scope, so the export uses billing account scope. |
+| `Reservations Reader` and `Savings plan Reader` role assignments | Tenant-wide, on `/providers/Microsoft.Capacity` and `/providers/Microsoft.BillingBenefits`, the only scopes Azure offers for them. Used to read your reservations and savings plans. |
+| Billing read role (optional, `billing_read_role`) | On the export's billing scope: Enterprise Administrator (read only) for EA, `Billing account reader` or `Billing profile reader` for MCA. Used for reservation and savings plan recommendations across subscriptions (Shared scope). |
+| Cost Management export (FOCUS, Parquet, Snappy) | Daily export on your billing account, or on one MCA billing profile, delivered to your storage account. Azure does not support FOCUS exports at management group scope, so the export uses billing scope. Unused commitment figures need billing account or billing profile scope. |
 | `Microsoft.CostManagementExports` registration | On the subscription that holds the storage account. Azure requires it for exports. |
 
-Both roles are read-only. Atomity can't create, resize, stop or delete anything, and can't
+Every role is read-only. Atomity can't create, resize, stop or delete anything, and can't
 purchase commitments. There is no shared secret: trust comes entirely from the roles you
 grant inside your own tenant.
 
@@ -54,8 +56,10 @@ remove the first deployment before starting the second.
   | Entra ID | Create a Service Principal (Cloud Application Administrator or higher) |
   | Root management group, or each subscription you list | Assign `Reader` (Owner or User Access Administrator). A Global Administrator who is not yet Owner of the root management group must first elevate access. |
   | The storage account | Assign `Storage Blob Data Reader` (Owner or User Access Administrator) |
+  | Root scope (`/`) | Assign `Reservations Reader` and `Savings plan Reader` tenant-wide (User Access Administrator, which a Global Administrator gets by elevating access) |
   | The storage account's subscription | Register a resource provider (Contributor) |
-  | The billing account | Create exports (EA: Enterprise Administrator. MCA: billing account Owner or Contributor) |
+  | The billing account, or the MCA billing profile | Create exports (EA: Enterprise Administrator. MCA: billing account or billing profile Owner or Contributor) |
+  | The same billing scope, with `billing_read_role` | Assign billing roles (EA: Enterprise Administrator. MCA: billing account or billing profile Owner) |
 
 ### Deploy
 
@@ -88,6 +92,14 @@ scope_mode       = "subscription"
 subscription_ids = ["<subscription ID>", "<subscription ID>"]
 ```
 
+To export one MCA billing profile instead of the whole billing account, or to grant the optional
+billing read role, add:
+
+```hcl
+billing_profile_id = "<billing profile ID>"
+billing_read_role  = true
+```
+
 ### Inputs
 
 | Name | Default | Description |
@@ -96,6 +108,8 @@ subscription_ids = ["<subscription ID>", "<subscription ID>"]
 | `storage_account_name` | none (required) | Existing storage account that receives the export. |
 | `container_name` | none (required) | Container for the export. Created on the first run if missing. |
 | `billing_account_id` | none (required) | Billing account the export is created on. |
+| `billing_profile_id` | none | MCA only. Billing profile to export instead of the whole billing account. |
+| `billing_read_role` | `false` | Grant the read-only billing role on the export's scope: Enterprise Administrator (read only) for EA, `Billing account reader` or `Billing profile reader` for MCA. |
 | `scope_mode` | `management_group` | `management_group` or `subscription`. |
 | `management_group_id` | none | Root management group ID. Required when `scope_mode` is `management_group`. |
 | `subscription_ids` | `[]` | Subscriptions to grant `Reader` on, when `scope_mode` is `subscription`. Empty assigns nothing and Atomity auto-discovers what it can already read. |
@@ -161,6 +175,8 @@ To scan only some subscriptions, replace the last two lines with:
 | `--storage-account` | `storage_account_name` | Existing storage account for the export. Required. |
 | `--container` | `container_name` | Container for the export. Required. |
 | `--billing-account` | `billing_account_id` | Billing account the export is created on. Required. |
+| `--billing-profile` | `billing_profile_id` | MCA only. Billing profile to export instead of the whole billing account. |
+| `--billing-read-role` | `billing_read_role` | Grant the read-only billing role on the export's scope. |
 | `--scope` | `scope_mode` | `management-group` (default) or `subscription`. |
 | `--management-group-id` | `management_group_id` | Root management group ID. Required for `management-group`. |
 | `--subscription-ids` | `subscription_ids` | Comma-separated. Empty means Atomity auto-discovers. |
@@ -185,9 +201,10 @@ one:
 | `atomity-subscription.json` | Each subscription you list | `az deployment sub create` | Rights only on those subscriptions and the storage account. No management group rights. |
 
 Both also assign `Storage Blob Data Reader` on the storage account that receives your billing
-export. They create role assignments only. They do not create Atomity's Service Principal or the
-Cost Management export: you create the Service Principal first, and the export with a command
-afterwards. The release also has the Bicep source (`azure-bicep-vX.Y.Z-modules.zip`).
+export. They create role assignments only. They do not create Atomity's Service Principal, the
+tenant-wide commitment read roles, the billing read role or the Cost Management export: a
+management group or subscription deployment cannot reach those scopes. You create the Service
+Principal first, and the rest with the commands below. The release also has the Bicep source (`azure-bicep-vX.Y.Z-modules.zip`).
 
 ### Before you start
 
@@ -252,6 +269,52 @@ echo "<template checksum from the wizard>  atomity-subscription.json" | sha256su
 
 To see what would be created, use `az deployment sub what-if` with the same arguments.
 
+### Grant the commitment read roles
+
+`Reservations Reader` and `Savings plan Reader` can only be assigned tenant-wide, on their resource
+provider's scope. This needs User Access Administrator at root scope (`/`), which a Global
+Administrator gets by elevating access, as described in [Troubleshooting](#troubleshooting).
+
+```bash
+SP_ID=$(az ad sp show --id c4b84012-e86e-4ea0-9c42-5e015c1c30f4 --query id -o tsv)
+az role assignment create --assignee-object-id "$SP_ID" --assignee-principal-type ServicePrincipal \
+  --role 582fc458-8989-419f-a480-75249bc5db7e --scope /providers/Microsoft.Capacity          # Reservations Reader
+az role assignment create --assignee-object-id "$SP_ID" --assignee-principal-type ServicePrincipal \
+  --role d534ad90-4ac5-4815-a178-b2e47397baab --scope /providers/Microsoft.BillingBenefits   # Savings plan Reader
+```
+
+### Grant the billing read role (optional)
+
+Read-only billing access on the export's scope, used for reservation and savings plan
+recommendations across subscriptions. Billing roles are not Azure role assignments, so they are
+granted through the billing API. It needs Enterprise Administrator (EA) or billing account or
+billing profile Owner (MCA).
+
+For an Enterprise Agreement, Enterprise Administrator (read only):
+
+```bash
+BILLING_ACCOUNT="<EA enrollment number>"
+TENANT_ID="<your Entra tenant ID>"
+SP_ID=$(az ad sp show --id c4b84012-e86e-4ea0-9c42-5e015c1c30f4 --query id -o tsv)
+az rest --method put \
+  --url "https://management.azure.com/providers/Microsoft.Billing/billingAccounts/$BILLING_ACCOUNT/billingRoleAssignments/$(cat /proc/sys/kernel/random/uuid)?api-version=2024-04-01" \
+  --body "{\"properties\": {\"principalId\": \"$SP_ID\", \"principalTenantId\": \"$TENANT_ID\", \"roleDefinitionId\": \"/providers/Microsoft.Billing/billingAccounts/$BILLING_ACCOUNT/billingRoleDefinitions/24f8edb6-1668-4659-b5e2-40bb5f3a7d7e\"}}"
+```
+
+For a Microsoft Customer Agreement, `Billing account reader`, or `Billing profile reader` when the
+export is on a billing profile:
+
+```bash
+BILLING_SCOPE="/providers/Microsoft.Billing/billingAccounts/<billing account ID>"   # the export's scope
+ROLE_NAME="Billing account reader"   # on a billing profile scope: "Billing profile reader"
+TENANT_ID="<your Entra tenant ID>"
+SP_ID=$(az ad sp show --id c4b84012-e86e-4ea0-9c42-5e015c1c30f4 --query id -o tsv)
+ROLE_ID=$(az rest --method get --url "https://management.azure.com$BILLING_SCOPE/billingRoleDefinitions?api-version=2024-04-01" \
+  --query "value[?properties.roleName=='$ROLE_NAME'].id | [0]" -o tsv)
+az rest --method post --url "https://management.azure.com$BILLING_SCOPE/createBillingRoleAssignment?api-version=2024-04-01" \
+  --body "{\"principalId\": \"$SP_ID\", \"principalTenantId\": \"$TENANT_ID\", \"roleDefinitionId\": \"$ROLE_ID\"}"
+```
+
 ### Create the export
 
 The template cannot create the Cost Management export, because a management group deployment
@@ -261,7 +324,8 @@ container. It needs the same billing account role as the Terraform method, in
 [Before you start](#before-you-start).
 
 ```bash
-BILLING_ACCOUNT="<billing account ID>"
+BILLING_SCOPE="/providers/Microsoft.Billing/billingAccounts/<billing account ID>"
+# MCA, to export one billing profile instead: append /billingProfiles/<billing profile ID>
 STORAGE_SUBSCRIPTION="<subscription of the storage account>"
 STORAGE_RG="<its resource group>"
 STORAGE_ACCOUNT="<storage account>"
@@ -274,7 +338,7 @@ az provider register --namespace Microsoft.CostManagementExports --subscription 
 STORAGE_ID=$(az storage account show --subscription "$STORAGE_SUBSCRIPTION" \
   --resource-group "$STORAGE_RG" --name "$STORAGE_ACCOUNT" --query id -o tsv)
 FROM=$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)
-EXPORT_URL="https://management.azure.com/providers/Microsoft.Billing/billingAccounts/$BILLING_ACCOUNT/providers/Microsoft.CostManagement/exports/atomity-focus"
+EXPORT_URL="https://management.azure.com$BILLING_SCOPE/providers/Microsoft.CostManagement/exports/atomity-focus"
 
 az rest --method put --url "$EXPORT_URL?api-version=2025-03-01" --body "$(cat <<EOF
 {
@@ -381,6 +445,24 @@ module atomity './atomity/subscription.bicep' = {
 The ARM templates are generated from this source by a pinned Bicep compiler, and CI fails if they
 ever differ.
 
+## Add the commitment and billing roles to an existing connection
+
+Connections made before the commitment read roles and the billing read role existed keep
+working without them, but Atomity cannot read your reservations and savings plans. To add them:
+
+- **Terraform.** Run `terraform init -upgrade -from-module=<new release URL>` as in
+  [Deploy](#deploy), add `billing_read_role = true` to `terraform.tfvars` if you want the billing
+  read role, then `terraform plan` and `terraform apply`. The plan shows only the new role
+  assignments.
+- **Cloud Shell.** Download the new script and run `apply` again with your original options, adding
+  `--billing-read-role` if you want the billing read role.
+- **Bicep / ARM.** Run the commands in [Grant the commitment read roles](#grant-the-commitment-read-roles)
+  and, optionally, [Grant the billing read role](#grant-the-billing-read-role-optional).
+
+Both need the rights in [Before you start](#before-you-start): User Access Administrator at root
+scope for the commitment read roles, and a billing role that can assign billing roles for the
+billing read role.
+
 ## Troubleshooting
 
 A failed run is safe to repeat. Terraform keeps what it already created and continues from there.
@@ -454,8 +536,9 @@ Your storage account, the container and the exported files are never managed by 
 they stay in your subscription and continue to incur storage costs until you delete them.
 
 **Bicep / ARM.** Deleting an ARM deployment does not delete what it created. Delete the Service
-Principal under **Entra ID → Enterprise applications**, which removes every role assignment at
-once. Or remove the assignments one by one:
+Principal under **Entra ID → Enterprise applications**, which removes every Azure role assignment
+at once. The billing read role is not an Azure role assignment: remove it as shown below. Or remove
+the assignments one by one:
 
 ```bash
 az role assignment delete --assignee <service principal object ID> --role Reader \
@@ -471,17 +554,36 @@ az role assignment delete --assignee <service principal object ID> --role Reader
   --scope /subscriptions/<subscription ID>
 ```
 
+Delete the commitment read roles:
+
+```bash
+az role assignment delete --assignee <service principal object ID> --scope /providers/Microsoft.Capacity
+az role assignment delete --assignee <service principal object ID> --scope /providers/Microsoft.BillingBenefits
+```
+
+If you granted the billing read role, delete it through the billing API, on the scope you granted
+it on:
+
+```bash
+BILLING_SCOPE="/providers/Microsoft.Billing/billingAccounts/<billing account ID>"   # or .../billingProfiles/<billing profile ID>
+for id in $(az rest --method get --url "https://management.azure.com$BILLING_SCOPE/billingRoleAssignments?api-version=2024-04-01" \
+    --query "value[?properties.principalId=='<service principal object ID>'].id" -o tsv); do
+  az rest --method delete --url "https://management.azure.com$id?api-version=2024-04-01"
+done
+```
+
 Then delete the export, which the templates did not create:
 
 ```bash
-az rest --method delete --url "https://management.azure.com/providers/Microsoft.Billing/billingAccounts/<billing account ID>/providers/Microsoft.CostManagement/exports/atomity-focus?api-version=2025-03-01"
+az rest --method delete --url "https://management.azure.com/providers/Microsoft.Billing/billingAccounts/<billing account ID>/providers/Microsoft.CostManagement/exports/atomity-focus?api-version=2025-03-01"   # on a billing profile: .../billingAccounts/<billing account ID>/billingProfiles/<billing profile ID>/providers/...
 ```
 
 Your storage account, the container and the exported files stay.
 
 Without Terraform, either remove the role assignments for Atomity's application ID
 (`c4b84012-e86e-4ea0-9c42-5e015c1c30f4`) from each scope and from the storage account, or
-delete the Service Principal under **Entra ID → Enterprise applications**.
+delete the Service Principal under **Entra ID → Enterprise applications**. Remove the billing read
+role, if you granted it, with the billing API command above.
 
 ## Notes
 

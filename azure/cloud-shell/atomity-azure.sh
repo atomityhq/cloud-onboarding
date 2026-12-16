@@ -31,6 +31,8 @@ TENANT_ID=""
 STORAGE_ACCOUNT=""
 CONTAINER=""
 BILLING_ACCOUNT=""
+BILLING_PROFILE=""
+BILLING_READ_ROLE=0
 SCOPE="management-group"
 MANAGEMENT_GROUP_ID=""
 SUBSCRIPTION_IDS=""
@@ -78,6 +80,10 @@ Options (apply and plan)
   --storage-account NAME     Existing storage account that receives the export
   --container NAME           Container for the export
   --billing-account ID       Billing account the export is created on
+  --billing-profile ID       MCA only: billing profile to export instead of the
+                             whole billing account
+  --billing-read-role        Also grant the read-only billing role on the
+                             export's billing scope
   --scope SCOPE              management-group (default) or subscription
   --management-group-id ID   Root management group ID (scope management-group)
   --subscription-ids A,B     Subscriptions to grant Reader on (scope subscription).
@@ -204,6 +210,8 @@ parse_args() {
       --storage-account)      need_value "$@"; STORAGE_ACCOUNT=$2; shift 2 ;;
       --container)            need_value "$@"; CONTAINER=$2; shift 2 ;;
       --billing-account)      need_value "$@"; BILLING_ACCOUNT=$2; shift 2 ;;
+      --billing-profile)      need_value "$@"; BILLING_PROFILE=$2; shift 2 ;;
+      --billing-read-role)    BILLING_READ_ROLE=1; shift ;;
       --scope)                need_value "$@"; SCOPE=$2; shift 2 ;;
       --management-group-id)  need_value "$@"; MANAGEMENT_GROUP_ID=$2; shift 2 ;;
       --subscription-ids)     optional_value "$@"; SUBSCRIPTION_IDS=$OPTVAL; shift "$SHIFT" ;;
@@ -269,6 +277,7 @@ validate_inputs() {
   safe "--storage-account" "$STORAGE_ACCOUNT"
   safe "--container" "$CONTAINER"
   safe "--billing-account" "$BILLING_ACCOUNT"
+  safe "--billing-profile" "$BILLING_PROFILE" '^[A-Za-z0-9-]*$'
   safe "--root-folder" "$ROOT_FOLDER" '^[A-Za-z0-9._/-]*$'
   safe "--storage-account-id" "$STORAGE_ACCOUNT_ID" '^[A-Za-z0-9._/-]*$'
   if [[ -n "$STORAGE_SUBSCRIPTION" ]]; then
@@ -314,6 +323,8 @@ write_tfvars() {
     if [[ -n "$ROOT_FOLDER" ]];          then echo "root_folder_path     = \"$ROOT_FOLDER\""; fi
     if [[ -n "$STORAGE_SUBSCRIPTION" ]]; then echo "subscription_id      = \"$STORAGE_SUBSCRIPTION\""; fi
     if [[ -n "$STORAGE_ACCOUNT_ID" ]];   then echo "storage_account_id   = \"$STORAGE_ACCOUNT_ID\""; fi
+    if [[ -n "$BILLING_PROFILE" ]];      then echo "billing_profile_id   = \"$BILLING_PROFILE\""; fi
+    if [[ "$BILLING_READ_ROLE" -eq 1 ]];  then echo "billing_read_role    = true"; fi
   } > "$f"
   chmod 600 "$f"
 }
@@ -415,6 +426,11 @@ do_apply() {
   preflight
   write_tfvars
   fetch_module
+  # Terraform only warns about a tfvars input the module does not declare, so an older
+  # release would plan without the billing options instead of failing.
+  if [[ -n "$BILLING_PROFILE" || "$BILLING_READ_ROLE" -eq 1 ]] && ! grep -q '^variable "billing_read_role"' "$WORKDIR/variables.tf"; then
+    die "This Terraform release does not support --billing-profile or --billing-read-role. Use a newer release."
+  fi
   write_eventgrid_settings
   find "$WORKDIR" -maxdepth 1 -type f \
     \( -name '*.tfstate' -o -name '*.tfstate.*' -o -name '*.tfvars' -o -name '*.auto.tfvars.json' -o -name tfplan \) \
@@ -451,7 +467,8 @@ no_state_help() {
     "To remove Atomity's access by hand:" \
     "  1. Entra ID, Enterprise applications: delete the application with ID $ATOMITY_APP_ID." \
     "     This removes every role assignment at once." \
-    "  2. Cost Management, Exports (on your billing account): delete the Atomity export." >&2
+    "  2. Cost Management, Exports (on your billing account): delete the Atomity export." \
+    "  3. If you granted the billing read role, delete it as the module README describes." >&2
   exit 1
 }
 

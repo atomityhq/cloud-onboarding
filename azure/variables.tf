@@ -83,6 +83,23 @@ variable "billing_account_id" {
   }
 }
 
+variable "billing_profile_id" {
+  type        = string
+  default     = null
+  description = "MCA only. Billing profile to create the export on, instead of the whole billing account, like AB12-CD34-EF5-GHI. Leave unset to export the billing account."
+
+  validation {
+    condition     = var.billing_profile_id == null ? true : can(regex("^[A-Za-z0-9-]+$", var.billing_profile_id))
+    error_message = "billing_profile_id must be the billing profile ID only, like AB12-CD34-EF5-GHI."
+  }
+}
+
+variable "billing_read_role" {
+  type        = bool
+  default     = false
+  description = "Also grant Atomity read-only billing access on the export's scope: Enterprise Administrator (read only) on an EA billing account, Billing account reader or Billing profile reader on MCA. Atomity uses it for Shared-scope reservation and savings plan recommendations."
+}
+
 variable "subscription_id" {
   type        = string
   default     = null
