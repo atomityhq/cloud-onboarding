@@ -26,7 +26,7 @@ For Azure, use the `azure-tf` release in the same way:
 
 ```bash
 mkdir atomity-azure && cd atomity-azure
-terraform init -from-module="https://github.com/atomityhq/cloud-onboarding/releases/download/azure-tf-v1.0.0/azure-tf-v1.0.0.zip"
+terraform init -from-module="https://github.com/atomityhq/cloud-onboarding/releases/download/azure-tf-v1.2.0/azure-tf-v1.2.0.zip"
 ```
 
 See the cloud's own README for inputs and the full command list. Prefer to
@@ -71,13 +71,13 @@ The wizard generates a command that downloads the right template, checks its che
 it with `az deployment mg create` or `az deployment sub create`. To inspect the files first:
 
 ```bash
-curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-bicep-v1.0.0/atomity.json
-curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-bicep-v1.0.0/atomity.json.sha256
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-bicep-v1.1.0/atomity.json
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-bicep-v1.1.0/atomity.json.sha256
 sha256sum -c atomity.json.sha256
 gh attestation verify atomity.json --repo atomityhq/cloud-onboarding
 ```
 
-`atomity-subscription.json` and `azure-bicep-v1.0.0-modules.zip` (the Bicep source) each have their
+`atomity-subscription.json` and `azure-bicep-v1.1.0-modules.zip` (the Bicep source) each have their
 own `.sha256` file and attestation. The cloud's own README has the parameters and how to use the module from your own
 Bicep.
 
@@ -91,8 +91,8 @@ The wizard generates one command that downloads the script, checks its checksum,
 To inspect the script first:
 
 ```bash
-curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-shell-v1.0.0/atomity-azure.sh
-curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-shell-v1.0.0/atomity-azure.sh.sha256
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-shell-v1.2.0/atomity-azure.sh
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-shell-v1.2.0/atomity-azure.sh.sha256
 sha256sum -c atomity-azure.sh.sha256
 gh attestation verify atomity-azure.sh --repo atomityhq/cloud-onboarding
 ```
