@@ -67,7 +67,7 @@ The wizard generates these commands with your values filled in.
 
 ```bash
 mkdir atomity-azure && cd atomity-azure
-terraform init -from-module="https://github.com/atomity/terraform-onboarding/releases/download/azure-tf-v1.0.0/azure-tf-v1.0.0.zip"
+terraform init -from-module="https://github.com/atomityhq/cloud-onboarding/releases/download/azure-tf-v1.2.0/azure-tf-v1.2.0.zip"
 
 cat > terraform.tfvars <<'EOT'
 tenant_id            = "<your Entra tenant ID>"
@@ -149,7 +149,7 @@ until you type `yes`. It runs the newest Terraform release built into the script
 The wizard generates this command with your values filled in, including the script's checksum.
 
 ```bash
-curl -fsSLO https://github.com/atomity/terraform-onboarding/releases/download/azure-shell-v1.0.0/atomity-azure.sh
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-shell-v1.2.0/atomity-azure.sh
 echo "<script checksum from the wizard>  atomity-azure.sh" | sha256sum -c - && bash atomity-azure.sh apply \
   --tenant-id "<your Entra tenant ID>" \
   --storage-account "<existing storage account>" \
@@ -235,7 +235,7 @@ The wizard generates this command with your values and the template's checksum. 
 deployments are made with the Azure CLI, PowerShell or the REST API, so there is no portal button.
 
 ```bash
-curl -fsSLO https://github.com/atomity/terraform-onboarding/releases/download/azure-bicep-v1.0.0/atomity.json
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-bicep-v1.1.0/atomity.json
 echo "<template checksum from the wizard>  atomity.json" | sha256sum -c - && az deployment mg create \
   --name atomity \
   --location "<region for the deployment record, for example westeurope>" \
@@ -258,7 +258,7 @@ group. Run it against any one of the subscriptions. Duplicates in the list are i
 subscription added later is not covered until you deploy again with it listed.
 
 ```bash
-curl -fsSLO https://github.com/atomity/terraform-onboarding/releases/download/azure-bicep-v1.0.0/atomity-subscription.json
+curl -fsSLO https://github.com/atomityhq/cloud-onboarding/releases/download/azure-bicep-v1.1.0/atomity-subscription.json
 echo "<template checksum from the wizard>  atomity-subscription.json" | sha256sum -c - && az deployment sub create \
   --name atomity \
   --subscription "<any one of the subscriptions below>" \
@@ -600,7 +600,7 @@ role, if you granted it, with the billing API command above.
 - With `scope_mode = "subscription"`, a subscription added later is not covered until you add it
   to `subscription_ids` and apply again.
 - Verify a download: compare it with the published `.sha256` file, or run
-  `gh attestation verify <file> --repo atomity/terraform-onboarding`.
+  `gh attestation verify <file> --repo atomityhq/cloud-onboarding`.
 - Azure is released separately from AWS. Terraform is on `azure-tf-vX.Y.Z` tags, the Cloud Shell script on `azure-shell-vX.Y.Z` tags, and the ARM template and Bicep source on `azure-bicep-vX.Y.Z` tags. Each script release pins one or more Terraform releases and runs the newest by default.
 
 ## Protecting webhook secrets and Terraform files
