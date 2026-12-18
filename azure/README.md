@@ -23,6 +23,16 @@ grant inside your own tenant.
 Terraform does not create the storage account or the container. You bring the storage account,
 and Cost Management creates the container on the first run.
 
+### Daily updates
+
+Atomity updates your Azure costs and recommendations once a day, the most often Azure can run
+the export, and Azure's own figures trail by up to a day. A change you make in Azure shows up in
+Atomity a day or two later.
+
+Keep the export, the storage account and the container as they are. Deleting, moving or
+rescheduling any of them stops Atomity's updates: your costs and recommendations stay as they
+were on the last export Atomity read.
+
 ## Choose a method
 
 | | Terraform | Cloud Shell | Bicep / ARM |
