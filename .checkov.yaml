@@ -20,3 +20,11 @@ skip-check:
   - CKV_AWS_145   # KMS CMK: default SSE-S3 encryption applies, a CMK would need extra key policy for the export service
   - CKV2_AWS_61   # lifecycle rules: retention is the customer's call, not ours
   - CKV2_AWS_62   # event notifications: no consumers in the customer's account
+  # GCP automatic ingestion topics carry only object names and metadata, never
+  # billing data. Google-managed encryption applies; gcp_events_kms_key_name
+  # lets a customer opt into CMEK.
+  - CKV_GCP_83    # Pub/Sub topic CMEK
+  # The GCP export bucket only holds the customer's own BigQuery export files,
+  # written by their export service account and read by Atomity. Same reason
+  # as CKV_AWS_18.
+  - CKV_GCP_62    # bucket access logging

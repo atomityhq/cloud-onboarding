@@ -6,12 +6,15 @@ name: release
 #   CloudFormation  git tag aws-cfn-v1.0.0     && git push origin aws-cfn-v1.0.0
 #   Cloud Shell     git tag azure-shell-v1.0.0 && git push origin azure-shell-v1.0.0
 #   Bicep / ARM     git tag azure-bicep-v1.0.0 && git push origin azure-bicep-v1.0.0
+#   GCP Terraform   git tag gcp-tf-v1.0.0      && git push origin gcp-tf-v1.0.0
+#   GCP Cloud Shell git tag gcp-shell-v1.0.0   && git push origin gcp-shell-v1.0.0
+#                   (after the gcp-tf releases it pins are published)
 #
 # Terraform release:      aws-tf-v1.0.0.zip (the module, without cloudformation/, cloud-shell/
 #                         and bicep/), a checksum and a build-provenance attestation.
 # CloudFormation release: atomity.yaml (generated from <cloud>/cloudformation/),
 #                         a checksum and a build-provenance attestation.
-# Cloud Shell release:    atomity-azure.sh (built from <cloud>/cloud-shell/), a checksum and
+# Cloud Shell release:    atomity-<cloud>.sh (built from <cloud>/cloud-shell/), a checksum and
 #                         a build-provenance attestation. The script pins the Terraform
 #                         releases listed in TERRAFORM_TAGS, runs the newest by default, and
 #                         every one of them must already be published.
@@ -24,7 +27,7 @@ name: release
 # member_role.yaml). A release warns when those changed since the other
 # method's latest release, so one method does not fall behind unnoticed.
 #
-# Azure: the Cloud Shell script runs the released Terraform module, so there is
+# Azure and GCP: the Cloud Shell script runs the released Terraform module, so there is
 # nothing to keep in sync. Publishing a Terraform release opens a pull request that adds it
 # to TERRAFORM_TAGS, or, where GitHub Actions may not open pull requests, pushes its branch and
 # links to opening it in the run summary; merging it and tagging <cloud>-shell-v... ships it
@@ -37,6 +40,8 @@ on:
       - "azure-tf-v[0-9]+.[0-9]+.[0-9]+"
       - "azure-shell-v[0-9]+.[0-9]+.[0-9]+"
       - "azure-bicep-v[0-9]+.[0-9]+.[0-9]+"
+      - "gcp-tf-v[0-9]+.[0-9]+.[0-9]+"
+      - "gcp-shell-v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
@@ -219,7 +224,7 @@ jobs:
         id: v
         run: |
           tag="$GITHUB_REF_NAME"
-          cloud="${tag%%-*}" # azure-shell-v1.0.0 -> azure
+          cloud="${tag%%-*}" # azure-shell-v1.0.0 -> azure, gcp-shell-v1.0.0 -> gcp
           if [ ! -f "$cloud/cloud-shell/build.py" ]; then
             echo "::error::Tag $tag has no script at '$cloud/cloud-shell/build.py'"
             exit 1
@@ -228,6 +233,7 @@ jobs:
             echo "tag=$tag"
             echo "cloud=$cloud"
             echo "version=${tag##*-v}"
+            echo "script=atomity-${cloud}.sh"
           } >> "$GITHUB_OUTPUT"
 
       - name: Tag must point at a commit on main
@@ -275,29 +281,31 @@ jobs:
         env:
           VERSION: ${{ steps.v.outputs.version }}
           PINS: ${{ steps.pin.outputs.pins }}
+          SCRIPT: ${{ steps.v.outputs.script }}
         run: |
-          if grep -E '@@(SCRIPT_VERSION|PINNED_MODULES)@@' dist/atomity-azure.sh; then
+          if grep -E '@@(SCRIPT_VERSION|PINNED_MODULES)@@' "dist/$SCRIPT"; then
             echo "::error::placeholders were left in the built script"
             exit 1
           fi
-          shellcheck dist/atomity-azure.sh
-          (cd dist && sha256sum -c atomity-azure.sh.sha256)
-          bash dist/atomity-azure.sh --version | tee version.txt
-          grep -F "atomity-azure.sh ${VERSION} (default Terraform module" version.txt
+          shellcheck "dist/$SCRIPT"
+          (cd dist && sha256sum -c "$SCRIPT.sha256")
+          bash "dist/$SCRIPT" --version | tee version.txt
+          grep -F "$SCRIPT ${VERSION} (default Terraform module" version.txt
           for pin in ${PINS//,/ }; do grep -F "$pin" version.txt; done
 
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: dist/atomity-azure.sh
+          subject-path: dist/${{ steps.v.outputs.script }}
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
           CLOUD: ${{ steps.v.outputs.cloud }}
+          SCRIPT: ${{ steps.v.outputs.script }}
         run: |
           prev=$(git tag --list "${CLOUD}-shell-v[0-9]*" --sort=-v:refname | awk -v t="$TAG" 'f{print; exit} $0==t{f=1}')
-          gh release create "$TAG" dist/atomity-azure.sh dist/atomity-azure.sh.sha256 \
+          gh release create "$TAG" "dist/$SCRIPT" "dist/$SCRIPT.sha256" \
             --title "$TAG" --generate-notes ${prev:+--notes-start-tag "$prev"} --verify-tag
 
   # The Bicep / ARM release. Both ARM templates are generated from the Bicep source by the

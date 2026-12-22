@@ -1,0 +1,5 @@
+# Terraform releases the Cloud Shell script runs. One tag per line.
+# The newest is used by default; the others stay selectable with --module-tag.
+# Release gcp-tf-v1.0.0 before tagging gcp-shell-v1.0.0: the script release
+# downloads and verifies every release listed here.
+gcp-tf-v1.0.0
