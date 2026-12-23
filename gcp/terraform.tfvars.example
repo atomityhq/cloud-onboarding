@@ -1,0 +1,36 @@
+# Copy to terraform.tfvars (which is git-ignored).
+
+# --- First apply: the connection -------------------------------------------
+# project_id              = "<project where Google created the FOCUS dataset>"
+# atomity_service_account = "<service account email shown in the Atomity wizard>"
+# bucket_name             = "<new bucket name, without gs://>"
+# focus_dataset           = "gcp_billing_immutable_<...>"
+# focus_table             = "gcp_billing_export_focus_<...>"
+
+# Optional:
+# export_prefix          = "atomity-billing-export"
+# organization_id        = "123456789012"   # Atomity reads inventory and metrics in every project
+# create_bucket          = false            # use an existing bucket in project_id
+# bucket_location        = "EU"
+# focus_dataset_location = "EU"
+# backfill_days          = 90
+# retention_days         = 90
+
+# --- Second apply: automatic ingestion -------------------------------------
+# Leave empty on the first apply. After registering automatic ingestion in
+# Atomity, paste the values it shows and apply again.
+# gcp_events_project_id           = "<project for the Pub/Sub resources>"
+# gcp_events_bucket               = "<bucket name, without gs://>"
+# gcp_events_object_prefix        = "atomity-billing-export/"
+# gcp_events_webhook_url          = "https://<atomity host>/api/v1/webhooks/gcp/<binding id>"
+# gcp_events_push_service_account = "atomity-push-<8 hex>@<project>.iam.gserviceaccount.com"
+# gcp_events_topic                = "atomity-billing-<8 hex>"
+# gcp_events_subscription         = "atomity-billing-<8 hex>-push"
+# gcp_events_binding_id           = "<binding id>"
+
+# Optional:
+# gcp_events_kms_key_name          = "projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>"
+# gcp_events_max_delivery_attempts = 50
+
+# Automatic ingestion only, for a connection set up by hand or by the wizard:
+# manage_connection = false   # then set every gcp_events_* value above
