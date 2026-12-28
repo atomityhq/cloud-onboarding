@@ -25,6 +25,10 @@ RELEASES_BASE="${ATOMITY_RELEASES_BASE:-https://github.com/atomityhq/cloud-onboa
 # $HOME is persistent in Cloud Shell, so the Terraform state survives sessions.
 WORKDIR="${ATOMITY_WORKDIR:-$HOME/atomity-gcp}"
 MIN_TERRAFORM="1.5.7"
+TERRAFORM_VERSION="${ATOMITY_TERRAFORM_VERSION:-1.17.3}"
+TERRAFORM_BASE_URL="${ATOMITY_TERRAFORM_BASE_URL:-https://releases.hashicorp.com/terraform}"
+TERRAFORM_SHA256_AMD64="c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510"
+TERRAFORM_SHA256_ARM64="f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db"
 
 CMD="apply"
 PROJECT_ID=""
@@ -46,6 +50,7 @@ MOD_TAGS=()
 MOD_SHAS=()
 ASSUME_YES=0
 TMP=""
+TF_TMP=""
 PLAN_FILE=""
 STATE_BACKUP=""                    # restored if remove is cancelled or fails before applying
 GCP_EVENTS_MODE="keep"
@@ -69,6 +74,7 @@ cleanup() {
   fi
   if [[ -n "$PLAN_FILE" ]]; then rm -f -- "$PLAN_FILE"; fi
   if [[ -n "$TMP" && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi
+  if [[ -n "$TF_TMP" && -d "$TF_TMP" ]]; then rm -rf -- "$TF_TMP"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -333,17 +339,56 @@ write_events() {
 
 tfvar() { sed -nE "s/^$1[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\1/p" "$WORKDIR/terraform.tfvars" | sed -n '1p'; }
 
+install_terraform() {
+  [[ "$(uname -s)" == "Linux" ]] \
+    || die "Terraform is not installed. Install Terraform $MIN_TERRAFORM or newer and rerun."
+  local arch expected url zip got dir="$HOME/.local/bin"
+  case "$(uname -m)" in
+    x86_64)        arch="amd64"; expected="$TERRAFORM_SHA256_AMD64" ;;
+    aarch64|arm64) arch="arm64"; expected="$TERRAFORM_SHA256_ARM64" ;;
+    *) die "Unsupported architecture $(uname -m). Install Terraform $MIN_TERRAFORM or newer and rerun." ;;
+  esac
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
+    || die "Terraform $TERRAFORM_VERSION checksum is not configured in this script."
+
+  info "Terraform was not found (or Cloud Shell provided a stub). Installing Terraform $TERRAFORM_VERSION to $dir..."
+  TF_TMP=$(mktemp -d)
+  zip="$TF_TMP/terraform.zip"
+  url="$TERRAFORM_BASE_URL/$TERRAFORM_VERSION/terraform_${TERRAFORM_VERSION}_linux_${arch}.zip"
+  curl -fsSLo "$zip" "$url" || die "Could not download Terraform from $url."
+  got=$(sha256sum "$zip" | awk '{print $1}')
+  [[ "$got" == "$expected" ]] \
+    || die "Checksum mismatch for Terraform $TERRAFORM_VERSION. Expected $expected, got $got."
+
+  mkdir -p "$dir"
+  unzip -qo "$zip" -d "$dir" terraform
+  chmod 755 "$dir/terraform"
+  rm -rf -- "$TF_TMP"
+  TF_TMP=""
+  export PATH="$dir:$PATH"
+  hash -r
+}
+
 preflight() {
   step "Checking your environment"
   if [[ "${CLOUD_SHELL:-}" != "true" ]]; then
     info "Note: this script is made for Google Cloud Shell. It also works elsewhere if gcloud and Terraform are installed and signed in."
   fi
   local tool
-  for tool in gcloud terraform curl unzip sha256sum; do
+  for tool in gcloud curl unzip sha256sum; do
     command -v "$tool" >/dev/null 2>&1 || die "'$tool' was not found. Google Cloud Shell includes it."
   done
+  if [[ -x "$HOME/.local/bin/terraform" ]]; then
+      export PATH="$HOME/.local/bin:$PATH"
+      hash -r
+  fi
   local tfv
-  tfv=$(terraform version | sed -nE '1s/^[^0-9]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+  tfv=$(terraform version 2>/dev/null | sed -nE '1s/^Terraform v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' || true)
+  if [[ -z "$tfv" ]]; then
+     install_terraform
+      tfv=$(terraform version 2>/dev/null | sed -nE '1s/^Terraform v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' || true)
+  fi
+    [[ -n "$tfv" ]] || die "Could not determine Terraform version after installation."
   version_ge "$tfv" "$MIN_TERRAFORM" || die "Terraform $MIN_TERRAFORM or newer is required. Found $tfv."
 
   local account
@@ -429,8 +474,10 @@ confirm() {
 
 do_apply() {
   validate_events
+  local save_tfvars=0
   if connection_given; then
     validate_connection
+    save_tfvars=1
   elif [[ -f "$WORKDIR/terraform.tfvars" ]]; then
     PROJECT_ID=$(tfvar project_id)
     [[ -n "$PROJECT_ID" ]] || die "Could not read project_id from $WORKDIR/terraform.tfvars."
@@ -440,7 +487,7 @@ do_apply() {
   fi
   mkdir -p "$WORKDIR"; chmod 700 "$WORKDIR"
   preflight
-  if connection_given; then write_tfvars; fi
+  if [[ "$save_tfvars" -eq 1 ]]; then write_tfvars; fi
   fetch_module
   write_events
   if [[ -f "$WORKDIR/$EVENTS_FILE" ]] && ! grep -q '^variable "gcp_events_binding_id"' "$WORKDIR/variables.tf"; then
