@@ -84,6 +84,7 @@ resource "google_project_service" "connection" {
   for_each = var.manage_connection ? toset([
     "bigquery.googleapis.com",
     "bigquerydatatransfer.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
     "storage.googleapis.com",
     "iam.googleapis.com",
   ]) : toset([])
@@ -162,7 +163,7 @@ resource "google_project_iam_member" "atomity" {
   role    = each.value
   member  = local.atomity_member
 
-  depends_on = [terraform_data.connection_inputs]
+  depends_on = [google_project_service.connection]
 }
 
 resource "google_organization_iam_member" "atomity" {
@@ -198,6 +199,8 @@ resource "google_project_iam_member" "exporter_job_user" {
   project = var.project_id
   role    = "roles/bigquery.jobUser"
   member  = "serviceAccount:${google_service_account.exporter[0].email}"
+
+  depends_on = [google_project_service.connection]
 }
 
 # Reads the FOCUS table. Granted on this one project, so it works whichever
@@ -208,6 +211,8 @@ resource "google_project_iam_member" "exporter_data_viewer" {
   project = var.project_id
   role    = "roles/bigquery.dataViewer"
   member  = "serviceAccount:${google_service_account.exporter[0].email}"
+
+  depends_on = [google_project_service.connection]
 }
 
 # Writes (and, for reruns, replaces) the Parquet files in this bucket only.

@@ -293,7 +293,7 @@ check "later run without flags reuses saved settings and keeps events" \
   'has "Using the connection settings saved" && has "Apply complete" && [[ -f "$EVF" ]] && logged "PROJECT=$P"'
 run bash "$S" apply "${EV[@]}" --pubsub-project acme-pubsub-prod --yes
 check "second run with only event flags (the two-step flow)" \
-  'has "Apply complete" && grep -q "gcp_events_project_id           = \"acme-pubsub-prod\"" "$EVF" && grep -q "project_id              = \"$P\"" "$TFV"'
+  'has "Apply complete" && grep -q "gcp_events_project_id           = \"acme-pubsub-prod\"" "$EVF" && grep -q "project_id              = \"$P\"" "$TFV" && grep -q "atomity_service_account = \"$SA\"" "$TFV" && grep -q "bucket_name             = \"acme-billing-export\"" "$TFV" && grep -q "focus_dataset           = \"gcp_billing_immutable_x_eu\"" "$TFV" && grep -q "focus_table             = \"gcp_billing_export_focus_x\"" "$TFV"'
 run bash "$S" apply --disable-gcp-events --yes
 check "--disable-gcp-events removes the settings" 'has "Apply complete" && [[ ! -f "$EVF" ]]'
 
